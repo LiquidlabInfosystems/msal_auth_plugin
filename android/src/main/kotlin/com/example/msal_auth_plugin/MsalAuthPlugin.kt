@@ -291,14 +291,14 @@ class MsalAuthPlugin : FlutterPlugin, MethodCallHandler, ActivityAware {
         msalApp?.getCurrentAccountAsync(
                 object : ISingleAccountPublicClientApplication.CurrentAccountCallback {
                     override fun onAccountLoaded(activeAccount: IAccount?) {
-                        result.success(activeAccount?.username)
+                        result.success(activeAccount?.toMap())
                     }
 
                     override fun onAccountChanged(
                             priorAccount: IAccount?,
                             currentAccount: IAccount?
                     ) {
-                        result.success(currentAccount?.username)
+                        result.success(currentAccount?.toMap())
                     }
 
                     override fun onError(exception: MsalException) {
@@ -306,6 +306,11 @@ class MsalAuthPlugin : FlutterPlugin, MethodCallHandler, ActivityAware {
                     }
                 }
         )
+    }
+
+    // Extension function to convert IAccount → Map
+    private fun IAccount.toMap(): Map<String, Any?> {
+        return mapOf("username" to username, "localAccountId" to id)
     }
 
     override fun onDetachedFromEngine(@NonNull binding: FlutterPlugin.FlutterPluginBinding) {
