@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.0.2] - 2025-10-22
+
+### 🛠 Fixes
+- Updated README: clarified release build command and setup notes.
+
 ## [1.0.1] - 2025-10-13
 
 ### 🚀 Added
