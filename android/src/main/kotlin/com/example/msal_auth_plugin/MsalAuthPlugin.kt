@@ -11,6 +11,7 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.MethodChannel.MethodCallHandler
 import io.flutter.plugin.common.MethodChannel.Result
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** MsalAuthPlugin */
 class MsalAuthPlugin : FlutterPlugin, MethodCallHandler, ActivityAware {
@@ -135,129 +136,80 @@ class MsalAuthPlugin : FlutterPlugin, MethodCallHandler, ActivityAware {
 
     private fun acquireTokenSilent(call: MethodCall, result: Result) {
         val scopes = call.argument<List<String>>("scopes") ?: listOf("User.Read")
+        val replied = AtomicBoolean(false)
+        val fetchStarted = AtomicBoolean(false)
+
+        fun safeSuccess(value: Any?) {
+            if (replied.compareAndSet(false, true)) result.success(value)
+        }
+
+        fun safeError(code: String, message: String?, details: Any?) {
+            if (replied.compareAndSet(false, true)) result.error(code, message, details)
+        }
 
         if (msalApp == null) {
-            result.error("NOT_INITIALIZED", "MSAL not initialized", null)
+            safeError("NOT_INITIALIZED", "MSAL not initialized", null)
             return
+        }
+
+        fun fetchTokenForAccount(account: IAccount?) {
+            if (!fetchStarted.compareAndSet(false, true)) return
+
+            if (account == null) {
+                safeError("NO_ACCOUNT", "No account found. Please sign in first.", null)
+                return
+            }
+
+            val authorities = msalApp?.configuration?.authorities ?: emptyList()
+            val authority =
+                    if (authorities.isNotEmpty()) {
+                        authorities[0].authorityURL.toString()
+                    } else {
+                        val accountAuthority = account.authority
+                        if (!accountAuthority.isNullOrBlank()) accountAuthority
+                        else "https://login.microsoftonline.com/common"
+                    }
+
+            val scopesArray = scopes.toTypedArray()
+
+            msalApp?.acquireTokenSilentAsync(
+                    scopesArray,
+                    authority,
+                    object : SilentAuthenticationCallback {
+                        override fun onSuccess(authenticationResult: IAuthenticationResult) {
+                            safeSuccess(
+                                    mapOf(
+                                            "accessToken" to authenticationResult.accessToken,
+                                            "idToken" to authenticationResult.account.idToken,
+                                            "scopes" to authenticationResult.scope?.toList(),
+                                            "expiresOn" to authenticationResult.expiresOn.time,
+                                            "accountId" to authenticationResult.account.id
+                                    )
+                            )
+                        }
+
+                        override fun onError(exception: MsalException) {
+                            safeError("SILENT_ERROR", exception.message, null)
+                        }
+                    }
+            )
         }
 
         msalApp?.getCurrentAccountAsync(
                 object : ISingleAccountPublicClientApplication.CurrentAccountCallback {
                     override fun onAccountLoaded(activeAccount: IAccount?) {
-                        if (activeAccount == null) {
-                            result.error(
-                                    "NO_ACCOUNT",
-                                    "No account found. Please sign in first.",
-                                    null
-                            )
-                            return
-                        }
-
-                        val authorities = msalApp?.configuration?.authorities ?: emptyList()
-                        val authority =
-                                if (authorities.isNotEmpty()) {
-                                    authorities[0].authorityURL.toString()
-                                } else {
-                                    val accountAuthority = activeAccount.authority
-                                    if (!accountAuthority.isNullOrBlank()) accountAuthority
-                                    else "https://login.microsoftonline.com/common"
-                                }
-
-                        val scopesArray = scopes.toTypedArray()
-
-                        msalApp?.acquireTokenSilentAsync(
-                                scopesArray,
-                                authority,
-                                object : SilentAuthenticationCallback {
-                                    override fun onSuccess(
-                                            authenticationResult: IAuthenticationResult
-                                    ) {
-                                        result.success(
-                                                mapOf(
-                                                        "accessToken" to
-                                                                authenticationResult.accessToken,
-                                                        "idToken" to
-                                                                authenticationResult
-                                                                        .account
-                                                                        .idToken,
-                                                        "scopes" to
-                                                                authenticationResult.scope
-                                                                        ?.toList(),
-                                                        "expiresOn" to
-                                                                authenticationResult.expiresOn.time,
-                                                        "accountId" to
-                                                                authenticationResult.account.id
-                                                )
-                                        )
-                                    }
-
-                                    override fun onError(exception: MsalException) {
-                                        result.error("SILENT_ERROR", exception.message, null)
-                                    }
-                                }
-                        )
+                        fetchTokenForAccount(activeAccount)
                     }
 
                     override fun onAccountChanged(
                             priorAccount: IAccount?,
                             currentAccount: IAccount?
                     ) {
-                        if (currentAccount == null) {
-                            result.error(
-                                    "NO_ACCOUNT",
-                                    "No account found. Please sign in first.",
-                                    null
-                            )
-                            return
-                        }
-
-                        val authorities = msalApp?.configuration?.authorities ?: emptyList()
-                        val authority =
-                                if (authorities.isNotEmpty()) {
-                                    authorities[0].authorityURL.toString()
-                                } else {
-                                    val accountAuthority = currentAccount.authority
-                                    if (!accountAuthority.isNullOrBlank()) accountAuthority
-                                    else "https://login.microsoftonline.com/common"
-                                }
-
-                        val scopesArray = scopes.toTypedArray()
-
-                        msalApp?.acquireTokenSilentAsync(
-                                scopesArray,
-                                authority,
-                                object : SilentAuthenticationCallback {
-                                    override fun onSuccess(
-                                            authenticationResult: IAuthenticationResult
-                                    ) {
-                                        result.success(
-                                                mapOf(
-                                                        "accessToken" to
-                                                                authenticationResult.accessToken,
-                                                        "idToken" to
-                                                                authenticationResult
-                                                                        .account
-                                                                        .idToken,
-                                                        "scopes" to
-                                                                authenticationResult.scope
-                                                                        ?.toList(),
-                                                        "expiresOn" to
-                                                                authenticationResult.expiresOn.time,
-                                                        "accountId" to
-                                                                authenticationResult.account.id
-                                                )
-                                        )
-                                    }
-
-                                    override fun onError(exception: MsalException) {
-                                        result.error("SILENT_ERROR", exception.message, null)
-                                    }
-                                }
-                        )
+                        fetchTokenForAccount(currentAccount)
                     }
 
                     override fun onError(exception: MsalException) {
-                        result.error("ACCOUNT_ERROR", exception.message, null)
+                        safeError("ACCOUNT_ERROR", exception.message, null)
                     }
                 }
         )
@@ -283,26 +235,36 @@ class MsalAuthPlugin : FlutterPlugin, MethodCallHandler, ActivityAware {
     }
 
     private fun getCurrentAccount(result: Result) {
+        val replied = AtomicBoolean(false)
+
+        fun safeSuccess(value: Any?) {
+            if (replied.compareAndSet(false, true)) result.success(value)
+        }
+
+        fun safeError(code: String, message: String?, details: Any?) {
+            if (replied.compareAndSet(false, true)) result.error(code, message, details)
+        }
+
         if (msalApp == null) {
-            result.error("NOT_INITIALIZED", "MSAL not initialized", null)
+            safeError("NOT_INITIALIZED", "MSAL not initialized", null)
             return
         }
 
         msalApp?.getCurrentAccountAsync(
                 object : ISingleAccountPublicClientApplication.CurrentAccountCallback {
                     override fun onAccountLoaded(activeAccount: IAccount?) {
-                        result.success(activeAccount?.toMap())
+                        safeSuccess(activeAccount?.toMap())
                     }
 
                     override fun onAccountChanged(
                             priorAccount: IAccount?,
                             currentAccount: IAccount?
                     ) {
-                        result.success(currentAccount?.toMap())
+                        safeSuccess(currentAccount?.toMap())
                     }
 
                     override fun onError(exception: MsalException) {
-                        result.error("ACCOUNT_ERROR", exception.message, null)
+                        safeError("ACCOUNT_ERROR", exception.message, null)
                     }
                 }
         )
